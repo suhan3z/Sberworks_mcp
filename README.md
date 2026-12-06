@@ -236,6 +236,28 @@ SBERWORKS_MCP_ENABLE_WRITES=true
 
 ## Tools
 
+### Efficient read workflows
+
+- Start discovery with `sberworks_search`. Supply JQL, CQL, or both to get compact results in one
+  tool call. Use each source's `next_start` with `jira_start` or `confluence_start` to continue it.
+- Pass known Jira keys to `jira_get_issues`. Give it `fields` for the data you need and set
+  `comments_limit` to include comment previews. It looks up each page of keys in one Jira search
+  under normal API page limits and uses the comments endpoint only when the embedded data is
+  insufficient. Issue fields come from the Jira search index. Use `jira_get_issue` when you need
+  live issue fields or full timestamp precision. Use
+  `jira_get_comments` for full bodies or later comment pages. Reuse an existing
+  result during a task and use the ID returned by `jira_add_comment` when you only need to confirm
+  which comment it created.
+- Use `confluence_get_pages` for multiple page IDs. With `include_body`, it returns a bounded
+  chunk of storage HTML and a character offset for reading more of that page.
+- Use `bitbucket_list_files` to get actual paths at a revision. Narrow the listing by directory, then
+  pass several selected paths and the same revision to `bitbucket_get_files`. Use a commit hash
+  for a stable view across requests. File and page batches return individual errors alongside successes.
+- Batch responses include `next_start` when more items remain. Reuse the same input with the new
+  cursor. Body and file chunks have separate cursors. Keep response fields and limits small when
+  processing many results. The server runs up to four concurrent Atlassian reads and reuses HTTP
+  connections on each worker. Reads fetch live server data.
+
 Jira:
 
 - `jira_search`

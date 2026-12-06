@@ -13,8 +13,17 @@ from sberworks_mcp.clients.jira import JiraClient
 from sberworks_mcp.clients.jenkins import JenkinsClient
 from sberworks_mcp.clients.zephyr import ZephyrClient
 from sberworks_mcp.config import Settings, load_settings, require_writes
+from sberworks_mcp.read_pool import atlassian_session, run_read
+from sberworks_mcp.read_tools import register_read_tools
 
-mcp = FastMCP("Sberworks MCP")
+mcp = FastMCP(
+    "Sberworks MCP",
+    instructions=(
+        "Use sberworks_search for compact Jira and Confluence discovery. "
+        "For several known items, use jira_get_issues, confluence_get_pages, or bitbucket_get_files. "
+        "Use bitbucket_list_files to discover paths at a revision before reading files."
+    ),
+)
 
 
 def _settings() -> Settings:
@@ -25,7 +34,7 @@ def _jira() -> JiraClient:
     settings = _settings()
     return JiraClient(
         settings.jira_base_url,
-        SessionFactory(settings, cache_dir=settings.cert_cache_dir).create(service="jira"),
+        atlassian_session(settings, "jira"),
         settings.timeout_seconds,
     )
 
@@ -34,7 +43,7 @@ def _confluence() -> ConfluenceClient:
     settings = _settings()
     return ConfluenceClient(
         settings.confluence_base_url,
-        SessionFactory(settings, cache_dir=settings.cert_cache_dir).create(service="confluence"),
+        atlassian_session(settings, "confluence"),
         settings.timeout_seconds,
         download_dir=settings.download_dir,
     )
@@ -44,7 +53,7 @@ def _bitbucket() -> BitbucketClient:
     settings = _settings()
     return BitbucketClient(
         settings.bitbucket_base_url,
-        SessionFactory(settings, cache_dir=settings.cert_cache_dir).create(service="bitbucket"),
+        atlassian_session(settings, "bitbucket"),
         settings.timeout_seconds,
         download_dir=settings.download_dir,
     )
@@ -54,7 +63,7 @@ def _zephyr() -> ZephyrClient:
     settings = _settings()
     return ZephyrClient(
         settings.jira_base_url,
-        SessionFactory(settings, cache_dir=settings.cert_cache_dir).create(service="jira"),
+        atlassian_session(settings, "jira"),
         settings.timeout_seconds,
     )
 
@@ -81,41 +90,41 @@ def _json(data: Any) -> str:
 
 
 @mcp.tool()
-def jira_search(jql: str, max_results: int = 50, fields: str | None = None, start_at: int = 0) -> dict[str, Any]:
-    """Search Jira issues using JQL."""
-    return _jira().search(jql=jql, max_results=max_results, fields=fields, start_at=start_at)
+async def jira_search(jql: str, max_results: int = 50, fields: str | None = None, start_at: int = 0) -> dict[str, Any]:
+    """Search Jira issues using JQL and return the full response. Use sberworks_search for compact results."""
+    return await run_read(lambda: _jira().search(jql=jql, max_results=max_results, fields=fields, start_at=start_at))
 
 
 @mcp.tool()
-def jira_get_issue(key: str, fields: str | None = None, expand: str | None = None) -> dict[str, Any]:
-    """Read a Jira issue by key."""
-    return _jira().get_issue(key=key, fields=fields, expand=expand)
+async def jira_get_issue(key: str, fields: str | None = None, expand: str | None = None) -> dict[str, Any]:
+    """Read a single Jira issue by key. Use jira_get_issues for multiple issues or issue and comment previews."""
+    return await run_read(lambda: _jira().get_issue(key=key, fields=fields, expand=expand))
 
 
 @mcp.tool()
-def jira_get_comments(key: str, start_at: int = 0, max_results: int = 100) -> dict[str, Any]:
-    """Read comments from a Jira issue."""
-    return _jira().get_comments(key=key, start_at=start_at, max_results=max_results)
+async def jira_get_comments(key: str, start_at: int = 0, max_results: int = 100) -> dict[str, Any]:
+    """Read a page of full comments from one Jira issue. Use jira_get_issues for comments across multiple issues."""
+    return await run_read(lambda: _jira().get_comments(key=key, start_at=start_at, max_results=max_results))
 
 
 @mcp.tool()
-def jira_get_remote_links(key: str) -> list[dict[str, Any]]:
+async def jira_get_remote_links(key: str) -> list[dict[str, Any]]:
     """Read Jira remote links for an issue."""
-    return _jira().get_remote_links(key=key)
+    return await run_read(lambda: _jira().get_remote_links(key=key))
 
 
 @mcp.tool()
-def jira_get_development_details(
+async def jira_get_development_details(
     issue_id_or_key: str,
     application_type: str = "stash",
     data_type: str = "pullrequest",
 ) -> dict[str, Any]:
     """Read Jira development details for an issue, such as linked pull requests."""
-    return _jira().get_development_details(
+    return await run_read(lambda: _jira().get_development_details(
         issue_id_or_key=issue_id_or_key,
         application_type=application_type,
         data_type=data_type,
-    )
+    ))
 
 
 @mcp.tool()
@@ -155,9 +164,9 @@ def jira_update_issue_fields(
 
 
 @mcp.tool()
-def jira_list_transitions(key: str) -> dict[str, Any]:
+async def jira_list_transitions(key: str) -> dict[str, Any]:
     """List available Jira transitions for an issue."""
-    return _jira().list_transitions(key=key)
+    return await run_read(lambda: _jira().list_transitions(key=key))
 
 
 @mcp.tool()
@@ -173,9 +182,9 @@ def jira_transition_issue(
 
 
 @mcp.tool()
-def jira_list_issue_link_types() -> dict[str, Any]:
+async def jira_list_issue_link_types() -> dict[str, Any]:
     """List Jira issue link types with their inward and outward descriptions."""
-    return _jira().list_issue_link_types()
+    return await run_read(lambda: _jira().list_issue_link_types())
 
 
 @mcp.tool()
@@ -208,31 +217,31 @@ def jira_delete_issue_link(link_id: str) -> dict[str, Any]:
 
 
 @mcp.tool()
-def confluence_get_spaces(limit: int = 25, start: int = 0) -> dict[str, Any]:
+async def confluence_get_spaces(limit: int = 25, start: int = 0) -> dict[str, Any]:
     """List Confluence spaces."""
-    return _confluence().get_spaces(limit=limit, start=start)
+    return await run_read(lambda: _confluence().get_spaces(limit=limit, start=start))
 
 
 @mcp.tool()
-def confluence_search(cql: str, limit: int = 25, expand: str | None = None, start: int = 0) -> dict[str, Any]:
-    """Search Confluence content using CQL."""
-    return _confluence().search(cql=cql, limit=limit, expand=expand, start=start)
+async def confluence_search(cql: str, limit: int = 25, expand: str | None = None, start: int = 0) -> dict[str, Any]:
+    """Search Confluence using CQL and return the full response. Use sberworks_search for compact results."""
+    return await run_read(lambda: _confluence().search(cql=cql, limit=limit, expand=expand, start=start))
 
 
 @mcp.tool()
-def confluence_get_page(page_id: str, expand: str = "body.storage,body.view,version,ancestors") -> dict[str, Any]:
-    """Read a Confluence page by id."""
-    return _confluence().get_page(page_id=page_id, expand=expand)
+async def confluence_get_page(page_id: str, expand: str = "body.storage,body.view,version,ancestors") -> dict[str, Any]:
+    """Read a full Confluence page by ID. Use confluence_get_pages for bulk reads or bounded body chunks."""
+    return await run_read(lambda: _confluence().get_page(page_id=page_id, expand=expand))
 
 
 @mcp.tool()
-def confluence_get_children(page_id: str, limit: int = 25, start: int = 0) -> dict[str, Any]:
+async def confluence_get_children(page_id: str, limit: int = 25, start: int = 0) -> dict[str, Any]:
     """Read child pages for a Confluence page."""
-    return _confluence().get_children(page_id=page_id, limit=limit, start=start)
+    return await run_read(lambda: _confluence().get_children(page_id=page_id, limit=limit, start=start))
 
 
 @mcp.tool()
-def confluence_get_attachments(
+async def confluence_get_attachments(
     page_id: str,
     filename: str | None = None,
     media_type: str | None = None,
@@ -241,14 +250,14 @@ def confluence_get_attachments(
     expand: str | None = "version,container,extensions",
 ) -> dict[str, Any]:
     """List Confluence attachments for a page, optionally filtering by file name or media type."""
-    return _confluence().get_attachments(
+    return await run_read(lambda: _confluence().get_attachments(
         page_id=page_id,
         filename=filename,
         media_type=media_type,
         limit=limit,
         start=start,
         expand=expand,
-    )
+    ))
 
 
 @mcp.tool()
@@ -313,15 +322,15 @@ def confluence_add_comment(page_id: str, body: str, representation: str = "stora
 
 
 @mcp.tool()
-def bitbucket_get_repo(project: str, repo: str) -> dict[str, Any]:
+async def bitbucket_get_repo(project: str, repo: str) -> dict[str, Any]:
     """Read Bitbucket repository metadata."""
-    return _bitbucket().get_repo(project=project, repo=repo)
+    return await run_read(lambda: _bitbucket().get_repo(project=project, repo=repo))
 
 
 @mcp.tool()
-def bitbucket_list_repositories(project: str, limit: int = 25, start: int = 0) -> dict[str, Any]:
+async def bitbucket_list_repositories(project: str, limit: int = 25, start: int = 0) -> dict[str, Any]:
     """List Bitbucket repositories in a project."""
-    return _bitbucket().list_repositories(project=project, limit=limit, start=start)
+    return await run_read(lambda: _bitbucket().list_repositories(project=project, limit=limit, start=start))
 
 
 @mcp.tool()
@@ -344,7 +353,7 @@ def bitbucket_create_repo(
 
 
 @mcp.tool()
-def bitbucket_list_pull_requests(
+async def bitbucket_list_pull_requests(
     project: str,
     repo: str,
     state: str = "OPEN",
@@ -352,17 +361,17 @@ def bitbucket_list_pull_requests(
     start: int = 0,
 ) -> dict[str, Any]:
     """List Bitbucket pull requests."""
-    return _bitbucket().list_pull_requests(project=project, repo=repo, state=state, limit=limit, start=start)
+    return await run_read(lambda: _bitbucket().list_pull_requests(project=project, repo=repo, state=state, limit=limit, start=start))
 
 
 @mcp.tool()
-def bitbucket_get_pull_request(project: str, repo: str, pull_request_id: int) -> dict[str, Any]:
+async def bitbucket_get_pull_request(project: str, repo: str, pull_request_id: int) -> dict[str, Any]:
     """Read a Bitbucket pull request."""
-    return _bitbucket().get_pull_request(project=project, repo=repo, pull_request_id=pull_request_id)
+    return await run_read(lambda: _bitbucket().get_pull_request(project=project, repo=repo, pull_request_id=pull_request_id))
 
 
 @mcp.tool()
-def bitbucket_find_pull_requests_by_issue_key(
+async def bitbucket_find_pull_requests_by_issue_key(
     project: str,
     repos: list[str],
     issue_key: str,
@@ -370,30 +379,30 @@ def bitbucket_find_pull_requests_by_issue_key(
     limit_per_repo_state: int = 100,
 ) -> list[dict[str, Any]]:
     """Find Bitbucket pull requests that mention a Jira issue key in title, description, or branch refs."""
-    return _bitbucket().find_pull_requests_by_issue_key(
+    return await run_read(lambda: _bitbucket().find_pull_requests_by_issue_key(
         project=project,
         repos=repos,
         issue_key=issue_key,
         states=states,
         limit_per_repo_state=limit_per_repo_state,
-    )
+    ))
 
 
 @mcp.tool()
-def bitbucket_get_pr_diff(project: str, repo: str, pull_request_id: int, context_lines: int = 10) -> Any:
+async def bitbucket_get_pr_diff(project: str, repo: str, pull_request_id: int, context_lines: int = 10) -> Any:
     """Read a Bitbucket pull request diff."""
-    return _bitbucket().get_pr_diff(
+    return await run_read(lambda: _bitbucket().get_pr_diff(
         project=project,
         repo=repo,
         pull_request_id=pull_request_id,
         context_lines=context_lines,
-    )
+    ))
 
 
 @mcp.tool()
-def bitbucket_get_file(project: str, repo: str, path: str, at: str | None = None) -> str:
-    """Read a file from Bitbucket."""
-    return _bitbucket().get_file(project=project, repo=repo, path=path, at=at)
+async def bitbucket_get_file(project: str, repo: str, path: str, at: str | None = None) -> str:
+    """Read one Bitbucket file. Use bitbucket_list_files to discover paths and bitbucket_get_files for bulk reads."""
+    return await run_read(lambda: _bitbucket().get_file(project=project, repo=repo, path=path, at=at))
 
 
 @mcp.tool()
@@ -472,45 +481,45 @@ def bitbucket_create_pull_request(
 
 
 @mcp.tool()
-def zephyr_get_cycle(cycle_key: str) -> dict[str, Any]:
+async def zephyr_get_cycle(cycle_key: str) -> dict[str, Any]:
     """Read Zephyr test cycle metadata using /rest/atm/latest."""
-    return _zephyr().get_cycle(cycle_key=cycle_key)
+    return await run_read(lambda: _zephyr().get_cycle(cycle_key=cycle_key))
 
 
 @mcp.tool()
-def zephyr_get_cycle_case_keys(cycle_key: str) -> list[str]:
+async def zephyr_get_cycle_case_keys(cycle_key: str) -> list[str]:
     """Read Zephyr testcase keys linked to a test cycle."""
-    return _zephyr().get_cycle_case_keys(cycle_key=cycle_key)
+    return await run_read(lambda: _zephyr().get_cycle_case_keys(cycle_key=cycle_key))
 
 
 @mcp.tool()
-def zephyr_get_test_case(case_key: str) -> dict[str, Any]:
+async def zephyr_get_test_case(case_key: str) -> dict[str, Any]:
     """Read Zephyr testcase summary metadata."""
-    return _zephyr().get_test_case(case_key=case_key)
+    return await run_read(lambda: _zephyr().get_test_case(case_key=case_key))
 
 
 @mcp.tool()
-def zephyr_get_test_cases(case_keys: list[str]) -> list[dict[str, Any]]:
+async def zephyr_get_test_cases(case_keys: list[str]) -> list[dict[str, Any]]:
     """Read Zephyr testcase summaries by keys."""
-    return _zephyr().get_test_cases(case_keys=case_keys)
+    return await run_read(lambda: _zephyr().get_test_cases(case_keys=case_keys))
 
 
 @mcp.tool()
-def zephyr_get_test_case_details(case_key: str) -> dict[str, Any]:
+async def zephyr_get_test_case_details(case_key: str) -> dict[str, Any]:
     """Read Zephyr testcase details including manual steps and attachments."""
-    return _zephyr().get_test_case_details(case_key=case_key)
+    return await run_read(lambda: _zephyr().get_test_case_details(case_key=case_key))
 
 
 @mcp.tool()
-def zephyr_export_cycle_cases(cycle_key: str) -> dict[str, Any]:
+async def zephyr_export_cycle_cases(cycle_key: str) -> dict[str, Any]:
     """Export Zephyr test cycle metadata and testcase summaries."""
-    return _zephyr().export_cycle_cases(cycle_key=cycle_key)
+    return await run_read(lambda: _zephyr().export_cycle_cases(cycle_key=cycle_key))
 
 
 @mcp.tool()
-def zephyr_export_cycle_case_details(cycle_key: str) -> dict[str, Any]:
+async def zephyr_export_cycle_case_details(cycle_key: str) -> dict[str, Any]:
     """Export Zephyr test cycle metadata and detailed testcases with steps."""
-    return _zephyr().export_cycle_case_details(cycle_key=cycle_key)
+    return await run_read(lambda: _zephyr().export_cycle_case_details(cycle_key=cycle_key))
 
 
 @mcp.tool()
@@ -622,6 +631,9 @@ def jenkins_cancel_queue_item(queue_id: int) -> dict[str, Any]:
     """Cancel a Jenkins queue item. Requires SBERWORKS_MCP_ENABLE_WRITES=true."""
     _require_writes()
     return _jenkins().cancel_queue_item(queue_id=queue_id)
+
+
+register_read_tools(mcp, _jira, _confluence, _bitbucket)
 
 
 @mcp.resource("jira://issue/{key}")

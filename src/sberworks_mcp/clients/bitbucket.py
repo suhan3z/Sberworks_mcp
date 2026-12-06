@@ -123,12 +123,28 @@ class BitbucketClient(AtlassianClient):
             params={"contextLines": context_lines},
         )
 
-    def get_file(self, project: str, repo: str, path: str, at: str | None = None) -> str:
+    def list_files(
+        self, project: str, repo: str, path: str = "", at: str | None = None, limit: int = 100, start: int = 0,
+    ) -> dict[str, Any]:
+        url = f"{self._repo_path(project, repo)}/files"
+        if path.strip("/"):
+            url += "/" + quote(path.strip("/"), safe="/")
+        params = {"limit": limit, "start": start}
+        if at:
+            params["at"] = at
+        return self.request("GET", url, params=params)
+
+    def get_file(
+        self, project: str, repo: str, path: str, at: str | None = None, *, raw_text: bool = False,
+    ) -> str:
         params: dict[str, Any] = {}
         if at:
             params["at"] = at
         encoded_path = quote(path.strip("/"), safe="/")
-        return self.request("GET", f"{self._repo_path(project, repo)}/raw/{encoded_path}", params=params)
+        url = f"{self._repo_path(project, repo)}/raw/{encoded_path}"
+        if raw_text:
+            return self.request_text(url, params=params)
+        return self.request("GET", url, params=params)
 
     def download_file(
         self,
