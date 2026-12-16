@@ -371,3 +371,7 @@ Set `SBERWORKS_MCP_DATA_DIR` to a writable persistent directory. Compose mounts 
 
 An external scheduler can call `bitbucket_monitor_check` on its chosen interval and acknowledge returned event IDs after durable processing. The server does not run a background poller or wake idle agents.
 
+### Local Docker settings
+
+The shared `compose.yaml` keeps `.env` optional and mounts `./certs` read-only. For a local certificate bundle at `certs/ca.pem`, opt into the machine-specific override with `docker compose -f compose.yaml -f compose.local.yaml run --rm sberworks-mcp`. Omit `compose.local.yaml` on machines that do not have that bundle. The override only sets `REQUESTS_CA_BUNDLE`; credentials and client certificate settings continue to come from the existing `.env` and certificate setup.
+
