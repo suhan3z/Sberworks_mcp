@@ -7,6 +7,7 @@ __pycache__/
 .venv/
 venv/
 .env
+compose.local.yaml
 .cert_cache/
 attachments/
 certs/

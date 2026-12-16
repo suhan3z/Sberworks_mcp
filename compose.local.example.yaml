@@ -1,0 +1,5 @@
+# Copy to compose.local.yaml for a local CA bundle at certs/ca.pem.
+services:
+  sberworks-mcp:
+    environment:
+      REQUESTS_CA_BUNDLE: /certs/ca.pem

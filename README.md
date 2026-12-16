@@ -359,3 +359,28 @@ Jenkins job paths are slash-separated logical paths such as `Folder/Multibranch/
 ```powershell
 python -m pytest
 ```
+# Bitbucket PR monitoring
+
+The `bitbucket_monitor_*` tools provide on-demand polling for Bitbucket Server/Data Center using the configured Bitbucket credentials and TLS setup. The first version uses the Server REST API v1.0 pull-request, activity, comment, commit, and commit-status endpoints. Endpoint permissions and availability depend on the Bitbucket release and account; collection failures are reported in monitor health and do not replace the last complete snapshot. Jenkins enrichment is not enabled in this first implementation; Bitbucket commit statuses remain the build source.
+
+Create with `bitbucket_monitor_create(project, repo, pull_request_id, idempotency_key?, emit_initial?)`. Creation collects a baseline; it emits no history unless `emit_initial` is true. Call `bitbucket_monitor_check` whenever an external scheduler wants to poll. Checks return pending event IDs and event payloads; repeat checks redeliver unacknowledged events. Call `bitbucket_monitor_acknowledge` only after processing. Acknowledgement changes local queue state, not Bitbucket review state. `get`, `list`, `update(paused=...)`, and `remove` manage local registration.
+
+Events are inferred by comparing complete snapshots and carry stable API identifiers where supplied. Polling can coalesce multiple intermediate edits into the latest observed state and cannot guarantee capture of every transition. The initial collector retrieves metadata, activities, comments, commits, and build statuses using Server/DC pagination. Commit build statuses use Bitbucket's `/rest/build-status/1.0/commits/{commitId}` endpoint. Every poll uses an all-or-nothing Bitbucket snapshot: if an endpoint fails, the checkpoint does not advance and the response reports the failure. The SQLite store is at-least-once and intended for one server instance / logical consumer per monitor.
+
+Set `SBERWORKS_MCP_DATA_DIR` to a writable persistent directory. Compose mounts `./data` at `/data` by default. Back up `monitoring.sqlite3` while the server is stopped. SQLite is a single-instance store; multiple replicas need a shared transactional store or explicit single-writer routing. Stored snapshots include comment content; acknowledged events are retained until the monitor is removed. Credentials are never stored in the database. Remove a monitor to delete its events and snapshot.
+
+An external scheduler can call `bitbucket_monitor_check` on its chosen interval and acknowledge returned event IDs after durable processing. The server does not run a background poller or wake idle agents.
+
+### Local Docker settings
+
+The shared `compose.yaml` keeps `.env` optional and mounts `./certs` read-only. For a local certificate bundle at `certs/ca.pem`, opt into the machine-specific override with `docker compose -f compose.yaml -f compose.local.yaml run --rm sberworks-mcp`. Omit `compose.local.yaml` on machines that do not have that bundle. The override only sets `REQUESTS_CA_BUNDLE`; credentials and client certificate settings continue to come from the existing `.env` and certificate setup.
+
+### Connect the Docker server to T3
+
+To let T3 agents use this MCP server, add an enabled MCP server named `sberworks` in the T3 environment that will run the agent or scheduled task:
+
+- **Command:** `docker`
+- **Arguments:** `compose -f C:\path\to\Sberworks_mcp\compose.yaml run --rm -T sberworks-mcp`
+
+Replace the example path with the absolute path to this checkout on the machine running T3. Docker and the Docker Compose plugin must be available to that environment. Compose reads `.env`, mounts the configured certificates and persistent `./data`, and starts the current `sberworks-mcp:local` image. If that machine uses the optional local CA override, add another `-f C:\path\to\Sberworks_mcp\compose.local.yaml` immediately after the main Compose file argument. Scheduled tasks must run in the T3 environment where this MCP server is enabled; the MCP tools themselves perform on-demand polling when called.
+
