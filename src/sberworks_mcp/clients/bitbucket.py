@@ -44,7 +44,21 @@ class BitbucketClient(AtlassianClient):
         base = f"{self._repo_path(project, repo)}/pull-requests/{pr}"
         metadata = self.request("GET", base)
         activities = self.list_all(f"{base}/activities")
-        comments = self.list_all(f"{base}/comments")
+        # The PR comments endpoint requires a file path on this Bitbucket
+        # deployment, so it cannot enumerate the complete conversation. The
+        # paginated activity feed carries general and diff comments instead.
+        comments_by_id: dict[str, dict[str, Any]] = {}
+        for activity in activities:
+            candidates = [activity.get("comment")]
+            candidates.extend(activity.get("comments") or [])
+            for comment in candidates:
+                if not isinstance(comment, dict) or comment.get("id") is None:
+                    continue
+                comment_id = str(comment["id"])
+                previous = comments_by_id.get(comment_id)
+                if previous is None or int(comment.get("version") or 0) >= int(previous.get("version") or 0):
+                    comments_by_id[comment_id] = comment
+        comments = list(comments_by_id.values())
         commits = self.list_all(f"{base}/commits")
         source = (metadata.get("fromRef") or {}).get("latestCommit")
         target = (metadata.get("toRef") or {}).get("latestCommit")
@@ -53,10 +67,10 @@ class BitbucketClient(AtlassianClient):
         for commit in commits:
             sha = commit.get("id")
             if sha:
-                try:
-                    statuses.extend(self.list_all(f"{self._repo_path(project, repo)}/commits/{quote(str(sha),safe='')}/statuses"))
-                except Exception:
-                    raise
+                commit_statuses = self.list_all(
+                    f"/rest/build-status/1.0/commits/{quote(str(sha), safe='')}"
+                )
+                statuses.extend({**status, "commit": sha} for status in commit_statuses)
         return {"project":project,"repo":repo,"pr":pr,"source_sha":source,"target_sha":target,"state":metadata.get("state"),"participants":participants,"comments":comments,"activities":activities,"statuses":statuses,"conflicted":metadata.get("closed", False) and metadata.get("state")=="DECLINED" if "state" in metadata else None,"metadata":metadata}
 
     @staticmethod
