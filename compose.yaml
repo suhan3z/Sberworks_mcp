@@ -10,8 +10,10 @@ services:
         required: false
     environment:
       SBERWORKS_MCP_ENV_FILE: /config/.env
+      SBERWORKS_MCP_DATA_DIR: /data
     volumes:
       - ./.env:/config/.env:ro
       - ./certs:/certs:ro
       - ./attachments:/attachments:ro
+      - ./data:/data
     command: ["serve"]

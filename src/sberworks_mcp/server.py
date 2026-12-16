@@ -15,6 +15,8 @@ from sberworks_mcp.clients.zephyr import ZephyrClient
 from sberworks_mcp.config import Settings, load_settings, require_writes
 from sberworks_mcp.read_pool import atlassian_session, run_read
 from sberworks_mcp.read_tools import register_read_tools
+from sberworks_mcp.monitoring import MonitorStore
+from pathlib import Path
 
 mcp = FastMCP(
     "Sberworks MCP",
@@ -57,6 +59,56 @@ def _bitbucket() -> BitbucketClient:
         settings.timeout_seconds,
         download_dir=settings.download_dir,
     )
+
+
+def _monitor_store() -> MonitorStore:
+    return MonitorStore(__import__("os").getenv("SBERWORKS_MCP_DATA_DIR", ".sberworks-mcp") + "/monitoring.sqlite3")
+
+
+@mcp.tool()
+def bitbucket_monitor_create(project: str, repo: str, pull_request_id: int, idempotency_key: str | None = None, emit_initial: bool = False) -> dict[str, Any]:
+    """Register a PR for on-demand polling. Captures a baseline without emitting history by default."""
+    client = _bitbucket()
+    snapshot = client.collect_monitor_snapshot(project, repo, pull_request_id)
+    settings = _settings()
+    return _monitor_store().create(project, repo, pull_request_id, settings.bitbucket_base_url, idempotency_key, snapshot, emit_initial)
+
+
+@mcp.tool()
+def bitbucket_monitor_get(monitor_id: str) -> dict[str, Any]:
+    """Return monitor configuration, collection health, and pending count."""
+    return _monitor_store().get(monitor_id)
+
+
+@mcp.tool()
+def bitbucket_monitor_list() -> list[dict[str, Any]]:
+    """List local Bitbucket PR monitors."""
+    return _monitor_store().list()
+
+
+@mcp.tool()
+def bitbucket_monitor_check(monitor_id: str, limit: int = 100) -> dict[str, Any]:
+    """Collect current PR state and return pending events with at-least-once delivery."""
+    store = _monitor_store(); state = store.get(monitor_id); cfg = state["config"]
+    return store.check(monitor_id, lambda: (_bitbucket().collect_monitor_snapshot(cfg["project"],cfg["repo"],cfg["pr"]), {"bitbucket":{"ok":True,"observed_at":__import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat()}}), limit)
+
+
+@mcp.tool()
+def bitbucket_monitor_acknowledge(monitor_id: str, event_ids: list[str]) -> dict[str, Any]:
+    """Acknowledge processed event IDs; this changes local delivery state only."""
+    return {"acknowledged":_monitor_store().acknowledge(monitor_id,event_ids)}
+
+
+@mcp.tool()
+def bitbucket_monitor_update(monitor_id: str, paused: bool | None = None) -> dict[str, Any]:
+    """Pause or resume on-demand collection."""
+    return _monitor_store().update(monitor_id,paused)
+
+
+@mcp.tool()
+def bitbucket_monitor_remove(monitor_id: str) -> dict[str, Any]:
+    """Remove a monitor and its queued events."""
+    return {"removed":_monitor_store().remove(monitor_id)}
 
 
 def _zephyr() -> ZephyrClient:

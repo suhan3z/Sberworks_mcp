@@ -23,6 +23,42 @@ class BitbucketClient(AtlassianClient):
         super().__init__(base_url, session, timeout_seconds)
         self.download_dir = download_dir or str(Path(tempfile.gettempdir()) / "sberworks-mcp-downloads")
 
+    def list_all(self, path: str, params: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+        """Read every Server/DC page; incomplete responses raise rather than looking empty."""
+        values: list[dict[str, Any]] = []
+        start = 0
+        while True:
+            query = dict(params or {}, start=start, limit=100)
+            payload = self.request("GET", path, params=query)
+            if not isinstance(payload, dict) or not isinstance(payload.get("values"), list):
+                raise RuntimeError(f"Unexpected paged Bitbucket response from {path}")
+            values.extend(payload["values"])
+            if payload.get("isLastPage") is True:
+                return values
+            next_start = payload.get("nextPageStart")
+            if next_start is None or int(next_start) <= start:
+                raise RuntimeError(f"Incomplete Bitbucket pagination from {path}")
+            start = int(next_start)
+
+    def collect_monitor_snapshot(self, project: str, repo: str, pr: int) -> dict[str, Any]:
+        base = f"{self._repo_path(project, repo)}/pull-requests/{pr}"
+        metadata = self.request("GET", base)
+        activities = self.list_all(f"{base}/activities")
+        comments = self.list_all(f"{base}/comments")
+        commits = self.list_all(f"{base}/commits")
+        source = (metadata.get("fromRef") or {}).get("latestCommit")
+        target = (metadata.get("toRef") or {}).get("latestCommit")
+        participants = metadata.get("reviewers") or metadata.get("participants") or []
+        statuses: list[dict[str, Any]] = []
+        for commit in commits:
+            sha = commit.get("id")
+            if sha:
+                try:
+                    statuses.extend(self.list_all(f"{self._repo_path(project, repo)}/commits/{quote(str(sha),safe='')}/statuses"))
+                except Exception:
+                    raise
+        return {"project":project,"repo":repo,"pr":pr,"source_sha":source,"target_sha":target,"state":metadata.get("state"),"participants":participants,"comments":comments,"activities":activities,"statuses":statuses,"conflicted":metadata.get("closed", False) and metadata.get("state")=="DECLINED" if "state" in metadata else None,"metadata":metadata}
+
     @staticmethod
     def _repo_path(project: str, repo: str) -> str:
         return f"/rest/api/1.0/projects/{quote(project, safe='')}/repos/{quote(repo, safe='')}"
